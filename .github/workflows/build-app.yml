@@ -121,6 +121,9 @@ env:
 jobs:
   app:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
+    # Local patch build: only the Linux x86_64 bundle is wanted, so the
+    # other five targets are skipped before a runner is taken.
+    if: matrix.platform == 'linux' && matrix.arch == 'x86_64'
     strategy:
       fail-fast: false
       matrix:
