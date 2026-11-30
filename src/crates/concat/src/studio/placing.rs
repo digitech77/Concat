@@ -590,28 +590,52 @@ impl Studio {
         }
     }
 
-    /// Places the catalogue transition `id` as a clip of its own (#621):
-    /// centred on the cut the selection names (see
-    /// [`Studio::transition_cut`]), or, with no cut selected, at the
-    /// playhead - on the cut there if one is near, over the shot under it
-    /// if not.
+    /// Puts the catalogue transition `id` on the cut the selection names.
+    ///
+    /// Restored 0.2.8 behaviour: the transition is written onto the
+    /// incoming clip as `cut_in`, not placed as a clip of its own on a
+    /// lane above the pictures (#621 reversed locally).
     pub fn apply_transition(&mut self, id: &str) {
-        let label = Catalogue::builtin()
-            .get(id)
-            .map(|package| package.manifest.effect.name.clone())
-            .unwrap_or_default();
-        let duration = f64::from(TRANSITION_DURATION);
-        let playhead = f64::from(self.playhead.max(0.0));
-        let at = match self.transition_cut() {
-            Ok(clip_id) => match self.clip(&clip_id) {
-                Some(clip) if self.outgoing_of(clip).is_some() => doc_view::start_s(clip),
-                _ => playhead,
-            },
-            Err(_) => playhead,
+        let clip_id = match self.transition_cut() {
+            Ok(clip_id) => clip_id,
+            Err(why) => {
+                self.notify(&why, true);
+                return;
+            }
         };
-        if let Some(created) = self.place_transition(id, &label, None, at, duration) {
-            self.selection = vec![created];
+        let Some(clip) = self.clip(&clip_id) else {
+            return;
+        };
+        let Some(outgoing) = self.outgoing_of(clip) else {
+            self.notify(&t("studio.selectTwoAdjacentClips"), true);
+            return;
+        };
+        if !doc_view::kind(self.doc(), clip).is_visual()
+            || !doc_view::kind(self.doc(), outgoing).is_visual()
+        {
+            self.notify(&t("studio.selectVideoImageText"), true);
+            return;
         }
+        let Some(duration) = self.transition_duration(clip, 0.5) else {
+            self.notify(&t("studio.selectTwoAdjacentClips"), true);
+            return;
+        };
+        let Some(item) = doc_view::parse::<ItemId>(&clip_id) else {
+            return;
+        };
+        // The placeholder id every command gives an effect of the
+        // document's own: the clip's cut_in is written with a real one.
+        let effect = doc_view::new_effect(id);
+        self.apply(Command::UpdateClip {
+            item,
+            patch: ItemPatch {
+                cut_in: Some(Some(CutIn {
+                    effect,
+                    len: doc_view::len(duration),
+                })),
+                ..ItemPatch::default()
+            },
+        });
     }
 
     /// Lays the catalogue transition `id` as a clip `duration` seconds long
